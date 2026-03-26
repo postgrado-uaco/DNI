@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>Lector de DNI</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f3; color: #1a1a18; min-height: 100vh; padding: 1.5rem 1rem; }
+  .container { max-width: 480px; margin: 0 auto; }
+  h1 { font-size: 20px; font-weight: 500; margin-bottom: 4px; }
+  .subtitle { font-size: 13px; color: #888; margin-bottom: 24px; }
+
+  .card { background: #fff; border: 0.5px solid #ddd; border-radius: 14px; padding: 18px; margin-bottom: 14px; }
+
+  /* API Key */
+  .field { margin-bottom: 12px; }
+  label { font-size: 12px; color: #666; display: block; margin-bottom: 5px; }
+  input[type="password"] { width: 100%; padding: 9px 12px; font-size: 13px; border: 1px solid #ccc; border-radius: 8px; outline: none; }
+  input:focus { border-color: #534AB7; }
+
+  /* Cámara */
+  .camera-wrap { position: relative; width: 100%; background: #111; border-radius: 10px; overflow: hidden; aspect-ratio: 4/3; }
+  video { width: 100%; height: 100%; object-fit: cover; display: block; }
+  canvas { display: none; }
+  .camera-overlay {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none;
+  }
+  .dni-frame {
+    width: 88%; aspect-ratio: 1.586;
+    border: 2px solid rgba(255,255,255,0.7);
+    border-radius: 10px;
+    box-shadow: 0 0 0 2000px rgba(0,0,0,0.35);
+  }
+  .camera-hint { position: absolute; bottom: 12px; left: 0; right: 0; text-align: center; font-size: 12px; color: rgba(255,255,255,0.8); }
+
+  /* Preview */
+  .preview-wrap { position: relative; border-radius: 10px; overflow: hidden; }
+  .preview-wrap img { width: 100%; border-radius: 10px; display: block; }
+  
+  /* Botones */
+  .btn-row { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+  .btn { padding: 10px 18px; font-size: 13px; font-weight: 500; border-radius: 9px; cursor: pointer; border: none; flex: 1; min-width: 120px; }
+  .btn-primary { background: #534AB7; color: #fff; }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-secondary { background: #f0f0ee; color: #333; border: 1px solid #ddd; }
+  .btn-capture { background: #fff; border: 3px solid #534AB7; color: #534AB7; font-size: 15px; border-radius: 50%; width: 64px; height: 64px; min-width: unset; flex: unset; margin: 0 auto; display: flex; align-items: center; justify-content: center; }
+  .btn-upload { background: #f0f0ee; color: #333; border: 1px solid #ddd; }
+
+  /* Resultados */
+  .result-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .result-field { background: #f8f8f6; border-radius: 8px; padding: 10px 12px; }
+  .result-field.full { grid-column: 1 / -1; }
+  .result-label { font-size: 11px; color: #aaa; margin-bottom: 3px; }
+  .result-value { font-size: 15px; font-weight: 500; color: #1a1a18; }
+  .result-value.empty { color: #ccc; font-weight: 400; font-size: 13px; }
+
+  .status { font-size: 13px; color: #666; padding: 10px 0; text-align: center; }
+  .status.error { color: #A32D2D; }
+  .status.success { color: #3B6D11; }
+
+  /* Input file oculto */
+  #fileInput { display: none; }
+
+  /* Selector de cámara */
+  .cam-select { font-size: 12px; color: #888; margin-top: 8px; display: flex; align-items: center; gap: 6px; }
+  .cam-select select { font-size: 12px; border: 1px solid #ddd; border-radius: 6px; padding: 3px 6px; background: #fff; flex: 1; }
+
+  .key-saved { font-size: 12px; color: #1D9E75; margin-top: 5px; display: none; }
+</style>
+</head>
+<body>
+<div class="container">
+  <h1>Lector de DNI</h1>
+  <p class="subtitle">Escaneá un DNI argentino con la cámara</p>
+
+  <!-- API Key -->
+  <div class="card">
+    <div class="field">
+      <label>Gemini API Key</label>
+      <input type="password" id="apiKey" placeholder="AIzaSy..." oninput="guardarKey()" />
+      <p class="key-saved" id="keySaved">✓ Key guardada</p>
+    </div>
+  </div>
+
+  <!-- Cámara o preview -->
+  <div class="card" id="camera-card">
+    <div id="camera-section">
+      <div class="camera-wrap" id="cameraWrap">
+        <video id="video" autoplay playsinline muted></video>
+        <div class="camera-overlay"><div class="dni-frame"></div></div>
+        <div class="camera-hint">Encuadrá el DNI dentro del marco</div>
+      </div>
+      <div class="cam-select" id="camSelectWrap" style="display:none">
+        <span>Cámara:</span>
+        <select id="camSelect" onchange="cambiarCamara()"></select>
+      </div>
+      <div class="btn-row" style="justify-content:center;margin-top:16px">
+        <button class="btn btn-capture" id="btnCapture" onclick="capturar()" title="Capturar">📷</button>
+      </div>
+      <div class="btn-row">
+        <label for="fileInput" class="btn btn-upload" style="text-align:center;cursor:pointer">📁 Subir imagen</label>
+        <input type="file" id="fileInput" accept="image/*" onchange="subirImagen(event)" />
+        <button class="btn btn-secondary" id="btnFlip" onclick="flipCamara()" style="display:none">🔄 Girar cámara</button>
+      </div>
+    </div>
+
+    <div id="preview-section" style="display:none">
+      <div class="preview-wrap">
+        <img id="preview" src="" alt="DNI capturado" />
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-secondary" onclick="resetear()">↩ Nueva captura</button>
+        <button class="btn btn-primary" id="btnAnalizar" onclick="analizar()">Analizar DNI →</button>
+      </div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+    <p class="status" id="status"></p>
+  </div>
+
+  <!-- Resultados -->
+  <div class="card" id="results-card" style="display:none">
+    <div class="result-grid">
+      <div class="result-field full">
+        <div class="result-label">Apellido</div>
+        <div class="result-value" id="res-apellido">—</div>
+      </div>
+      <div class="result-field full">
+        <div class="result-label">Nombre</div>
+        <div class="result-value" id="res-nombre">—</div>
+      </div>
+      <div class="result-field">
+        <div class="result-label">Número de DNI</div>
+        <div class="result-value" id="res-dni">—</div>
+      </div>
+      <div class="result-field">
+        <div class="result-label">Fecha de nacimiento</div>
+        <div class="result-value" id="res-fecha">—</div>
+      </div>
+    </div>
+    <div class="btn-row" style="margin-top:14px">
+      <button class="btn btn-secondary" onclick="resetear()">↩ Escanear otro</button>
+      <button class="btn btn-primary" onclick="copiarDatos()">📋 Copiar datos</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let stream = null;
+let cameras = [];
+let currentCamIdx = 0;
+let capturedBase64 = null;
+let capturedMime = 'image/jpeg';
+
+// Cargar key guardada
+window.onload = async function() {
+  const saved = localStorage.getItem('gemini_api_key');
+  if (saved) {
+    document.getElementById('apiKey').value = saved;
+    document.getElementById('keySaved').style.display = 'block';
+  }
+  await iniciarCamara();
+};
+
+function guardarKey() {
+  const key = document.getElementById('apiKey').value.trim();
+  if (key) {
+    localStorage.setItem('gemini_api_key', key);
+    document.getElementById('keySaved').style.display = 'block';
+  }
+}
+
+async function iniciarCamara() {
+  try {
+    // Listar cámaras disponibles
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    cameras = devices.filter(d => d.kind === 'videoinput');
+    
+    if (cameras.length > 1) {
+      document.getElementById('btnFlip').style.display = 'block';
+      const sel = document.getElementById('camSelect');
+      cameras.forEach((c, i) => {
+        const opt = document.createElement('option');
+        opt.value = i;
+        opt.textContent = c.label || `Cámara ${i + 1}`;
+        sel.appendChild(opt);
+      });
+      document.getElementById('camSelectWrap').style.display = 'flex';
+      // En celular preferir cámara trasera
+      const backIdx = cameras.findIndex(c => c.label.toLowerCase().includes('back') || c.label.toLowerCase().includes('trasera') || c.label.toLowerCase().includes('rear'));
+      if (backIdx >= 0) { currentCamIdx = backIdx; sel.value = backIdx; }
+    }
+    await activarCamara();
+  } catch(e) {
+    setStatus('No se pudo acceder a la cámara: ' + e.message, 'error');
+  }
+}
+
+async function activarCamara() {
+  if (stream) { stream.getTracks().forEach(t => t.stop()); }
+  const constraints = cameras.length > 0
+    ? { video: { deviceId: { exact: cameras[currentCamIdx].deviceId }, facingMode: 'environment' } }
+    : { video: { facingMode: 'environment' } };
+  try {
+    stream = await navigator.mediaDevices.getUserMedia(constraints);
+    document.getElementById('video').srcObject = stream;
+  } catch(e) {
+    // Fallback sin deviceId
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      document.getElementById('video').srcObject = stream;
+    } catch(e2) {
+      setStatus('Error de cámara: ' + e2.message, 'error');
+    }
+  }
+}
+
+async function flipCamara() {
+  currentCamIdx = (currentCamIdx + 1) % cameras.length;
+  document.getElementById('camSelect').value = currentCamIdx;
+  await activarCamara();
+}
+
+async function cambiarCamara() {
+  currentCamIdx = parseInt(document.getElementById('camSelect').value);
+  await activarCamara();
+}
+
+function capturar() {
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('canvas');
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  canvas.getContext('2d').drawImage(video, 0, 0);
+  const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+  mostrarPreview(dataUrl, 'image/jpeg');
+  if (stream) stream.getTracks().forEach(t => t.stop());
+}
+
+function subirImagen(event) {
+  const file = event.target.files[0];
+  if (!file) return;
+  capturedMime = file.type || 'image/jpeg';
+  const reader = new FileReader();
+  reader.onload = e => mostrarPreview(e.target.result, capturedMime);
+  reader.readAsDataURL(file);
+}
+
+function mostrarPreview(dataUrl, mime) {
+  capturedBase64 = dataUrl.split(',')[1];
+  capturedMime = mime;
+  document.getElementById('preview').src = dataUrl;
+  document.getElementById('camera-section').style.display = 'none';
+  document.getElementById('preview-section').style.display = 'block';
+  document.getElementById('results-card').style.display = 'none';
+  setStatus('');
+}
+
+function resetear() {
+  capturedBase64 = null;
+  document.getElementById('preview-section').style.display = 'none';
+  document.getElementById('camera-section').style.display = 'block';
+  document.getElementById('results-card').style.display = 'none';
+  document.getElementById('fileInput').value = '';
+  setStatus('');
+  iniciarCamara();
+}
+
+async function analizar() {
+  const apiKey = document.getElementById('apiKey').value.trim();
+  if (!apiKey) { setStatus('Ingresá tu Gemini API Key primero.', 'error'); return; }
+  if (!capturedBase64) { setStatus('Primero capturá o subí una imagen.', 'error'); return; }
+
+  const btn = document.getElementById('btnAnalizar');
+  btn.disabled = true; btn.textContent = 'Analizando...';
+  setStatus('Procesando imagen con IA...');
+
+  try {
+    const res = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [
+            { inline_data: { mime_type: capturedMime, data: capturedBase64 } },
+            { text: `Esta es una imagen de un documento de identidad argentino (DNI).
+Extrae exactamente los siguientes datos y responde SOLO en formato JSON, sin texto adicional, sin bloques de código:
+{"apellido": "...", "nombre": "...", "dni": "...", "fecha_nacimiento": "..."}
+Reglas:
+- apellido: en mayúsculas tal como figura en el documento
+- nombre: en mayúsculas tal como figura en el documento  
+- dni: solo dígitos, sin puntos ni espacios
+- fecha_nacimiento: formato DD/MM/AAAA
+Si no podés leer algún campo, usá null.` }
+          ]}],
+          generationConfig: { temperature: 0 }
+        })
+      }
+    );
+    const data = await res.json();
+    if (data.error) throw new Error(data.error.message);
+    const text = data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+    let parsed;
+    try { parsed = JSON.parse(text.trim()); }
+    catch { parsed = JSON.parse(text.replace(/```json|```/g, '').trim()); }
+
+    mostrarResultados(parsed);
+    setStatus('✓ Datos extraídos correctamente', 'success');
+  } catch(e) {
+    setStatus('Error: ' + e.message, 'error');
+  }
+  btn.disabled = false; btn.textContent = 'Analizar DNI →';
+}
+
+function mostrarResultados(data) {
+  document.getElementById('res-apellido').textContent = data.apellido || '—';
+  document.getElementById('res-apellido').className = 'result-value' + (data.apellido ? '' : ' empty');
+  document.getElementById('res-nombre').textContent = data.nombre || '—';
+  document.getElementById('res-nombre').className = 'result-value' + (data.nombre ? '' : ' empty');
+  document.getElementById('res-dni').textContent = data.dni || '—';
+  document.getElementById('res-dni').className = 'result-value' + (data.dni ? '' : ' empty');
+  document.getElementById('res-fecha').textContent = data.fecha_nacimiento || '—';
+  document.getElementById('res-fecha').className = 'result-value' + (data.fecha_nacimiento ? '' : ' empty');
+  document.getElementById('results-card').style.display = 'block';
+}
+
+function copiarDatos() {
+  const texto = [
+    'Apellido: ' + document.getElementById('res-apellido').textContent,
+    'Nombre: ' + document.getElementById('res-nombre').textContent,
+    'DNI: ' + document.getElementById('res-dni').textContent,
+    'Fecha de nacimiento: ' + document.getElementById('res-fecha').textContent,
+  ].join('\n');
+  navigator.clipboard.writeText(texto).then(() => setStatus('✓ Datos copiados al portapapeles', 'success'));
+}
+
+function setStatus(msg, type) {
+  const el = document.getElementById('status');
+  el.textContent = msg;
+  el.className = 'status' + (type ? ' ' + type : '');
+}
+</script>
+</body>
+</html>
